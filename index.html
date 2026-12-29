@@ -58,6 +58,23 @@ button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
 #box .btn:disabled{opacity:.4}
 #box input#code{font-size:28px;letter-spacing:6px;text-align:center;direction:ltr;width:min(100%,220px);padding:8px;border-radius:10px;border:2px solid var(--brass);background:#0004;color:var(--text)}
 .row{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;align-items:center;direction:ltr}
+.bank{align-self:center;margin-inline-start:10px;padding:3px 10px;border-radius:12px;background:#0000004d;border:1px solid #e3b04b88;font-weight:700;white-space:nowrap}
+.res-head{display:flex;flex-direction:column;align-items:center;gap:0}
+.res-pts{font-size:56px;font-weight:800;line-height:1.1;color:var(--brass);font-variant-numeric:tabular-nums}
+.res-to{opacity:.8;font-size:14px}
+.res{width:100%;box-sizing:border-box;background:#0006;border:2px solid #ffffff22;border-radius:16px;padding:10px 14px;display:flex;flex-direction:column;gap:8px}
+.res.won{border-color:var(--brass);background:#e3b04b1f}
+.res-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.res-name{font-size:19px;text-align:start;min-width:0;overflow-wrap:anywhere}
+.res-total{display:flex;align-items:baseline;gap:6px;font-size:36px;font-weight:800;line-height:1;color:var(--brass);font-variant-numeric:tabular-nums}
+.res-total small{font-size:13px;font-weight:400;color:var(--text)}
+.res-bar{height:7px;border-radius:4px;background:#ffffff1f;overflow:hidden}
+.res-bar i{display:block;height:100%;background:var(--brass)}
+.res-hand{display:flex;align-items:center;gap:8px;border-top:1px solid #ffffff1a;padding-top:8px}
+.res-hand .row{flex:1;min-width:0}
+.res-who{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;width:52px;flex:none;overflow:hidden;white-space:nowrap}
+.res-who .avatar{width:32px;height:32px;font-size:19px}
+.res-sum{min-width:34px;font-weight:800;font-size:20px;font-variant-numeric:tabular-nums}
 .row .tile{--s:20px}
 /* الشكل: ترابيزة خشب وجوخ، وقطع عاجي بمسمار نحاس */
 :root{--wood:#6b3f22;--wood2:#3d2212;--brass2:#b98222}
@@ -407,6 +424,7 @@ function deal(){
   if(G.nine)d.shift();
   for(let i=d.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[d[i],d[j]]=[d[j],d[i]]}
   G.hands=[];for(let s=0;s<G.n;s++)G.hands.push(d.splice(0,G.nine?9:7));
+  dragEnd();handOrder=[];
   G.last=null;G.fresh=false;G.bone=d;G.chain=[];G.spin=null;G.arms=[[],[]];$('toast').hidden=true;G.opening=null;G.done=false;
   if(G.next===null){
     const rank=t=>(t[0]===t[1]?1000:0)+pips(t)*10+Math.max(...t);
@@ -539,13 +557,30 @@ function showEnd(w,blocked,pts){
   clearTimeout(timer);
   timer=setTimeout(()=>{
     const box=$('box');box.textContent='';
-    add(box,'h2',w<0?L('قفلة بالتعادل','Blocked: it is a tie'):(blocked?L('قفلة: ','Blocked: '):'')+(w===0?L('أنت كسبت ','You won '):G.names[w]+L(' كسب ',' won '))+pts+L(' نقطة',' points'));
-    G.hands.forEach((h,s)=>{
-      const who=add(box,'div');who.className='who';who.append(avatar(profiles[s]));add(who,'span',G.names[s]+': '+sum(h));
-      const r=add(box,'div');r.className='row';h.forEach(t=>r.append(tile(t[0],t[1],false)));
-    });
-    add(box,'div',scoreText()).className='turn';
-    add(box,'div',L('الماتش لحد ','Match to ')+G.target);
+    const head=add(box,'div');head.className='res-head';
+    add(head,'h2',w<0?L('قفلة بالتعادل','Blocked: it is a tie'):(blocked?L('قفلة: ','Blocked: '):'')+(w===0?L('أنت كسبت الدور','You won the round'):G.names[w]+L(' كسب الدور',' won the round')));
+    if(w>=0){const big=add(head,'div','+'+pts);big.className='res-pts';big.dir='ltr';add(head,'div',L('نقطة','points'))}
+    add(box,'div',L('الماتش لحد ','Match to ')+G.target).className='res-to';
+    // كارت لكل لاعب أو فريق، الأعلى الأول
+    const units=[...Array(G.teams?2:G.n).keys()].sort((a,b)=>G.score[b]-G.score[a]);
+    for(const u of units){
+      const card=add(box,'div');card.className='res'+(w>=0&&teamOf(w)===u?' won':'');
+      const top=add(card,'div');top.className='res-top';
+      add(top,'b',teamName(u)).className='res-name';
+      const total=add(top,'div');total.className='res-total';
+      if(G.type==='egypt')add(total,'small',L('فاضل','left'));
+      add(total,'span',String(G.type==='egypt'?Math.max(0,G.target-G.score[u]):G.score[u]));
+      const bar=add(card,'div');bar.className='res-bar';add(bar,'i').style.width=Math.min(100,G.score[u]*100/G.target)+'%';
+      G.hands.forEach((h,i)=>{
+        if(teamOf(i)!==u)return;
+        const row=add(card,'div');row.className='res-hand';
+        const who=add(row,'div');who.className='res-who';who.append(avatar(profiles[i]));
+        if(G.teams)add(who,'span',G.names[i]);
+        const r=add(row,'div');r.className='row';h.forEach(t=>r.append(tile(t[0],t[1],true)));
+        if(!h.length)add(r,'span',L('خلّص ورقه ✔','Went out ✔'));
+        add(row,'div',String(sum(h))).className='res-sum';
+      });
+    }
     // صاحب أعلى نقط هو الفايز، ولو اتعادلوا يلعبوا دور كمان
     const best=Math.max(...G.score), tie=G.score.filter(v=>v===best).length>1;
     const champ=best>=G.target&&!tie?G.score.indexOf(best):-1;
@@ -688,51 +723,83 @@ function dropEnd(x,y,opts){
   const dist=m=>endPoints.length?Math.hypot(x-endPoints[m.end].x,y-endPoints[m.end].y):0;
   return [...opts].sort((a,b)=>dist(a)-dist(b))[0].end;
 }
-let dragAbort=null;
+/* ===== السحب: للتربيزة = لعب، جوه الإيد = ترتيب ===== */
+let drag=null, handOrder=[];
+const tkey=t=>t[0]+'-'+t[1];
+// ترتيب اللاعب لورقه (شكل بس، مبيغيرش اللعبة) والورق الجديد بينزل في الآخر
+function sortedHand(){
+  const at=t=>{const i=handOrder.indexOf(tkey(t));return i<0?999:i};
+  return [...G.hands[0]].sort((a,b)=>at(a)-at(b));
+}
+const dragTile=()=>G&&drag&&G.hands[0].find(t=>tkey(t)===drag.key);
+const dragOpts=()=>{const t=dragTile();return t?myMoves().filter(m=>m.t===t):[]};
+const overHand=(x,y)=>{const r=$('hand').getBoundingClientRect();return x>=r.left-10&&x<=r.right+10&&y>=r.top-20&&y<=r.bottom+40};
+function clearMarks(){drag.marks.forEach(m=>m.remove());drag.marks=[]}
+// علامات أماكن النزول، وبتتحدث لو التربيزة اتغيرت وانت ماسك الورقة
+function dragMarks(){
+  clearMarks();const en=ends();
+  if(en&&drag.ghost)drag.marks=dragOpts().map(m=>{
+    const mark=add(document.body,'div',String(en[m.end]));mark.className='mark';mark.end=m.end;
+    mark.style.position='fixed';mark.style.left=endPoints[m.end].x+'px';mark.style.top=endPoints[m.end].y+'px';
+    return mark;
+  });
+}
+function dragEnd(){
+  if(!drag)return;
+  clearMarks();if(drag.ghost)drag.ghost.remove();
+  removeEventListener('pointermove',dragMove);removeEventListener('pointerup',dragUp);removeEventListener('pointercancel',dragEnd);
+  document.querySelectorAll('#hand .drag').forEach(e=>e.classList.remove('drag'));
+  drag=null;
+}
 function dragStart(ev,t,el){
-  const opts=myMoves().filter(m=>m.t===t);
-  if(!opts.length||ev.button>0)return;
-  const x0=ev.clientX,y0=ev.clientY;let ghost=null, marks=[];
-  el.setPointerCapture(ev.pointerId);
-  const move=e=>{
-    if(!ghost){
-      if(Math.hypot(e.clientX-x0,e.clientY-y0)<10)return;
-      ghost=tile(t[0],t[1],true);ghost.classList.add('ghost');document.body.append(ghost);el.classList.add('drag');
-      const en=ends();
-      if(en)marks=opts.map(m=>{
-        const mark=add(document.body,'div',String(en[m.end]));mark.className='mark';mark.end=m.end;
-        mark.style.position='fixed';mark.style.left=endPoints[m.end].x+'px';mark.style.top=endPoints[m.end].y+'px';
-        return mark;
-      });
-    }
-    ghost.style.left=e.clientX+'px';ghost.style.top=e.clientY+'px';
-    const end=dropEnd(e.clientX,e.clientY,opts);
-    marks.forEach(mark=>mark.classList.toggle('hot',mark.end===end));
-  };
-  const stop=e=>{
-    dragAbort=null;
-    el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',stop);el.removeEventListener('pointercancel',stop);
-    marks.forEach(mark=>mark.remove());el.classList.remove('drag');
-    if(ghost){
-      ghost.remove();
-      const end=e.type==='pointerup'?dropEnd(e.clientX,e.clientY,opts):null;
-      if(end!==null)play(t,end);
-    }else if(e.type==='pointerup'){
-      // ليها مكان واحد: ضغطة واحدة. ليها مكانين: ضغطتين تنزل عشوائي
-      const now=Date.now();
-      if(opts.length===1||(lastTap.t===t&&now-lastTap.at<450)){lastTap.t=null;playRandom(t)}
-      else{lastTap={t,at:now};toast(L('تنفع في أكتر من مكان: اسحبها أو دوس مرتين','Fits more than one end: drag it or double tap'))}
-    }
-  };
-  el.addEventListener('pointermove',move);el.addEventListener('pointerup',stop);el.addEventListener('pointercancel',stop);
-  dragAbort=()=>stop({type:'pointercancel'});
+  if(ev.button>0||G.done)return;
+  dragEnd();
+  drag={key:tkey(t),id:ev.pointerId,x0:ev.clientX,y0:ev.clientY,ghost:null,marks:[]};
+  addEventListener('pointermove',dragMove);addEventListener('pointerup',dragUp);addEventListener('pointercancel',dragEnd);
+}
+function dragMove(e){
+  if(!drag||e.pointerId!==drag.id)return;
+  const t=dragTile();if(!t)return dragEnd();
+  if(!drag.ghost){
+    if(Math.hypot(e.clientX-drag.x0,e.clientY-drag.y0)<10)return;
+    drag.ghost=tile(t[0],t[1],true);drag.ghost.classList.add('ghost');document.body.append(drag.ghost);
+    $('hand').querySelector('[data-k="'+drag.key+'"]')?.classList.add('drag');
+    dragMarks();
+  }
+  drag.ghost.style.left=e.clientX+'px';drag.ghost.style.top=e.clientY+'px';
+  const opts=dragOpts(), end=opts.length&&!overHand(e.clientX,e.clientY)?dropEnd(e.clientX,e.clientY,opts):null;
+  drag.marks.forEach(mark=>mark.classList.toggle('hot',mark.end===end));
+}
+function moveInHand(key,x,y){
+  const els=[...$('hand').children];
+  let best=null,dist=Infinity;
+  for(const el of els){const r=el.getBoundingClientRect(), d=Math.hypot(x-r.left-r.width/2,(y-r.top-r.height/2)*3);if(d<dist){dist=d;best=el}}
+  if(!best||best.dataset.k===key)return;
+  const r=best.getBoundingClientRect(), after=x>r.left+r.width/2;
+  handOrder=els.map(el=>el.dataset.k).filter(k=>k!==key);
+  handOrder.splice(handOrder.indexOf(best.dataset.k)+(after?1:0),0,key);
+}
+function dragUp(e){
+  if(!drag||e.pointerId!==drag.id)return;
+  const t=dragTile(), opts=dragOpts(), dragged=!!drag.ghost, key=drag.key;
+  dragEnd();
+  if(!t)return;
+  if(dragged){
+    if(overHand(e.clientX,e.clientY)){moveInHand(key,e.clientX,e.clientY);render();return}
+    const end=opts.length?dropEnd(e.clientX,e.clientY,opts):null;
+    if(end!==null)play(t,end);
+  }else if(opts.length){
+    // ليها مكان واحد: ضغطة واحدة. ليها مكانين: ضغطتين تنزل عشوائي
+    const now=Date.now();
+    if(opts.length===1||(lastTap.t===key&&now-lastTap.at<450)){lastTap.t=null;playRandom(t)}
+    else{lastTap={t:key,at:now};toast(L('تنفع في أكتر من مكان: اسحبها أو دوس مرتين','Fits more than one end: drag it or double tap'))}
+  }
 }
 function playRandom(t){
   const opts=myMoves().filter(m=>m.t===t);
   if(opts.length)play(t,opts[Math.floor(Math.random()*opts.length)].end);
 }
 function render(){
-  if(dragAbort)dragAbort();
   $('score').textContent=scoreText();
   const o=$('others');o.textContent='';
   for(let s=1;s<G.n;s++){
@@ -745,22 +812,26 @@ function render(){
   const me=$('me');me.textContent='';me.className=mine?'active':'';
   const who=add(me,'div');who.className='who';who.append(avatar(profiles[0]));add(who,'span',G.names[0]).className=mine?'turn':'';
   const h=$('hand');h.textContent='';h.className=G.hands[0].length>12?'many':'';
-  G.hands[0].forEach(t=>{
-    const b=tile(t[0],t[1],true,'button');b.type='button';
+  sortedHand().forEach(t=>{
+    const b=tile(t[0],t[1],true,'button');b.type='button';b.dataset.k=tkey(t);
+    if(drag&&drag.ghost&&drag.key===tkey(t))b.classList.add('drag');
     if(!moves.some(m=>m.t===t))b.classList.add('off');
     b.onpointerdown=e=>dragStart(e,t,b);
     b.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();playRandom(t)}};
     h.append(b);
   });
   const a=$('actions');a.textContent='';
-  if(mine&&moves.length)add(a,'span',L('دورك: دوس على الورقة أو اسحبها','Your turn: tap or drag a tile')).className='turn';
+  if(mine&&moves.length)add(a,'span',L('دورك: دوس على الورقة أو اسحبها للتربيزة','Your turn: tap a tile or drag it to the table')).className='turn';
   else if(mine&&canDraw()){
     add(a,'span',L('معندكش ورقة تنفع، دوس على ورقة من دول','No matching tile: tap one of these')).className='turn';
     const pile=add(a,'div');pile.id='bone';
     G.bone.forEach((_,i)=>{const b=back('button');b.type='button';b.setAttribute('aria-label',L('ورقة مقلوبة','Face-down tile'));b.onclick=()=>draw(i);pile.append(b)});
-  }else if(canDraw())add(a,'span',L('ورق برة: ','Boneyard: ')+G.bone.length);
+  }
+  // عدد الورق اللي في البنك ظاهر على طول
+  add(me,'span',L('البنك: ','Bank: ')+G.bone.length).className='bank';
   showClock();
   drawBoard(); // بعد ما مساحة التربيزة تثبت
+  if(drag){if(dragTile()&&!G.done)dragMarks();else dragEnd()}
 }
 function toggle(box,title,get,set){
   const label=()=>title+': '+(get()?L('شغال','On'):L('مقفول','Off'));
@@ -784,7 +855,7 @@ function settings(back){
   if(navigator.vibrate)toggle(box,L('الاهتزاز','Vibration'),()=>vibrate,on=>{vibrate=on;store('vibrate',on?'1':'0');buzz(60)});
   else add(box,'div',L('الاهتزاز مش متاح على الجهاز ده','Vibration is not available on this device'));
   button(box,L('Language: English','اللغة: العربية'),()=>{switchLang();settings(back)});
-  if(!NET)button(box,L('الاسم والصورة','Name and photo'),()=>playersScreen(()=>settings(back)));
+  if(!NET)button(box,L('👤 الأسماء والصور','👤 Names and photos'),()=>playersScreen(()=>settings(back)));
   button(box,L('رجوع','Back'),back);
   $('over').hidden=false;
 }
@@ -969,7 +1040,6 @@ function menu(){
   add(bar,'span','🪙 '+coins).className='coins';
   add(box,'div').className='hero';
   add(box,'h1',L('على القهوة','Game Café'));
-  const me=add(box,'div');me.className='who';me.append(avatar(profiles[0]));add(me,'span',nameOf(0));
   const games=add(box,'div');games.className='games';
   const card=(title,open,fill)=>{
     const b=add(games,'button');b.type='button';b.className='game';b.onclick=open;
@@ -979,7 +1049,6 @@ function menu(){
   card(L('لودو','Ludo'),ludoSetup,art=>art.innerHTML=ludoArt());
   card(L('شطرنج','Chess'),chessSetup,art=>art.innerHTML=chessArt());
   card(L('طاولة','Backgammon'),tawlaSetup,art=>art.innerHTML=tawlaArt());
-  button(box,L('👤 الاسم والصور','👤 Names and photos'),()=>playersScreen(menu));
   $('over').hidden=false;
 }
 const banner=(box,game)=>add(box,'div').className='banner '+game;
@@ -1926,8 +1995,6 @@ async function netConnect(){
 function netMenu(msg){
   netLeave();
   const box=netScreen(L('العب أونلاين','Play online'));
-  const me=add(box,'div');me.className='who';me.append(avatar(profiles[0]));add(me,'span',nameOf(0));
-  button(box,L('غيّر الاسم والصورة','Change name and photo'),()=>editPlayer(0,netMenu));
   if(msg&&typeof msg==='string')add(box,'div',msg).setAttribute('role','alert');
   button(box,L('اعمل أوضة','Create a room'),netCreateScreen);
   add(box,'div',L('أو ادخل أوضة صاحبك بالكود','Or join a friend with their code')).className='turn';
@@ -2121,6 +2188,7 @@ function guestApply(){
   if(!fresh){if(prev)G.ev=prev.ev;if(G.done&&prev)G.matchOver=prev.matchOver;render();return}
   NET.busy=false;clearTimeout(netBusyTimer);
   const newRound=prev&&prev.round!==G.round, same=prev&&!newRound;
+  if(newRound||!prev){dragEnd();handOrder=[]}
   if(newRound){clearTimeout(timer);$('over').hidden=true}
   if(same&&G.moves>prev.moves){G.fresh=true;sound('play');buzz(25)}
   else if(same&&G.bone.length<prev.bone.length)sound('draw');
