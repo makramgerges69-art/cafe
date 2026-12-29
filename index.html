@@ -88,6 +88,8 @@ body{background:radial-gradient(120% 90% at 50% 40%,#1d6b47 0%,#10482f 55%,#0829
 .avatar{width:44px;height:44px;border-radius:50%;border:2px solid var(--brass);background:linear-gradient(#2a7a53,#0d3a26);display:grid;place-items:center;font-size:26px;line-height:1;overflow:hidden;flex:none;box-shadow:0 3px 8px #0007}
 .avatar img{width:100%;height:100%;object-fit:cover}
 .who{display:flex;gap:8px;align-items:center;min-width:0}
+.clock{flex:none;min-width:24px;padding:1px 4px;border-radius:12px;background:var(--brass);color:var(--ink);font-size:13px;text-align:center}
+.clock.low{background:#d63a34;color:#fff}
 .who span:last-child{max-width:110px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .opp.active .avatar,#me.active .avatar{box-shadow:0 0 0 4px var(--brass),0 0 18px var(--brass)}
 #me{display:flex;justify-content:center;font-size:13px}
@@ -395,7 +397,7 @@ const teamName=t=>G.teams?(t===0?L('فريقك','Your team'):L('الخصوم','O
 
 function start(n,teams,nine){
   const paid=Math.min(stake,coins);addCoins(-paid);
-  G={n,teams,round:0,moves:0,ev:null,fl:null,end:null,matchOver:false,stake:paid,type:kind,flash:'',target,nine:!!nine,names:[...Array(n).keys()].map(s=>nameOf(s,teams)),score:Array(n).fill(0),next:null};
+  G={n,teams,late:null,clockKey:null,deadline:0,round:0,moves:0,ev:null,fl:null,end:null,matchOver:false,stake:paid,type:kind,flash:'',target,nine:!!nine,names:[...Array(n).keys()].map(s=>nameOf(s,teams)),score:Array(n).fill(0),next:null};
   deal();
 }
 function deal(){
@@ -412,7 +414,7 @@ function deal(){
     G.hands.forEach((h,s)=>h.forEach(t=>{if(!best||rank(t)>rank(best.t))best={t,s}}));
     G.turn=best.s;G.opening=best.t;
   }else G.turn=G.next;
-  G.starter=G.turn;G.round++;G.moves=0;G.end=null;G.ev=null;G.fl=null;G.matchOver=false;
+  G.starter=G.turn;G.round++;G.moves=0;G.end=null;G.ev=null;G.fl=null;G.late=null;G.clockKey=null;G.deadline=0;G.matchOver=false;
   $('over').hidden=true;
   step();
 }
@@ -460,20 +462,55 @@ function draw(i){
   sound('draw');step();
 }
 function pass(){G.turn=(G.turn+1)%G.n;step()}
+/* ===== وقت الدور في الأونلاين ===== */
+const TURN_MS=20000;
+function showClock(){
+  if(!G||!G.deadline||G.done)return;
+  const who=G.turn===0?$('me').querySelector('.who'):$('others').children[G.turn-1]?.querySelector('.who');
+  if(!who)return;
+  const c=document.createElement('b');c.className='clock';who.prepend(c);tickClock();
+}
+function tickClock(){
+  const left=G&&G.deadline?Math.max(0,Math.ceil((G.deadline-Date.now())/1000)):0;
+  document.querySelectorAll('.clock').forEach(c=>{c.textContent=left;c.classList.toggle('low',left<=5)});
+}
+setInterval(tickClock,250);
+// الوقت خلص: يسحب لحد ما يلاقي ورقة تنفع ويلعبها
+function timeUp(){
+  if(!NET||!G||G.done)return;
+  const moves=movesFor(G.hands[G.turn]);
+  G.late={seat:G.turn,key:turnKey()};
+  if(moves.length){const m=moves[Math.floor(Math.random()*moves.length)];play(m.t,m.end)}
+  else if(canDraw())draw(Math.floor(Math.random()*G.bone.length));
+}
+const turnKey=()=>G.round+':'+G.moves+':'+G.turn;
 function step(){
   clearTimeout(timer);
-  render();
   const moves=movesFor(G.hands[G.turn]);
+  let late=null, forced=false;
+  if(NET&&NET.host){
+    const human=G.turn===0||isRemote(G.turn), key=turnKey();
+    // لسه نفس الدور اللي وقته خلص (سحب ورقة): يكمل لوحده
+    forced=!!G.late&&G.late.key===key;
+    if(G.late&&!G.late.told){late=G.late.seat;G.late.told=true}
+    if(human&&!forced&&(moves.length||canDraw())){
+      if(G.clockKey!==key){G.clockKey=key;G.deadline=Date.now()+TURN_MS}
+    }else{G.clockKey=null;G.deadline=0}
+  }
+  render();
   if(NET&&NET.host){
     const stuckNow=!moves.length&&!canDraw();
-    if(stuckNow||G.fl)G.ev={id:++NET.ev,pass:stuckNow?G.turn:null,fl:G.fl};
+    if(stuckNow||G.fl||late!==null)G.ev={id:++NET.ev,pass:stuckNow?G.turn:null,fl:G.fl,late};
     G.fl=null;netPublish();
   }
-  if(G.flash&&(moves.length||canDraw()))toast(G.flash.replace(' • ',''));
+  if(late!==null)G.flash=lateText(late)+' • '+G.flash;
+  if(G.flash&&(moves.length||canDraw()))toast(G.flash.replace(/ • $/,''));
   if(!moves.length&&!canDraw()){
     // مفيش حركة ومفيش سحب: باص أوتوماتيك
     toast(G.flash+(G.turn===0?L('باص','Pass'):G.names[G.turn]+L(': باص',': Pass')));sound('pass');if(G.turn===0)buzz([60,60,60]);
     timer=setTimeout(pass,1400);
+  }else if(forced){
+    timer=setTimeout(timeUp,700);
   }else if((G.turn===0||isRemote(G.turn))&&G.hands[G.turn].length===1&&moves.length){
     timer=setTimeout(()=>play(moves[0].t,moves[Math.floor(Math.random()*moves.length)].end),700);
   }else if(G.turn!==0&&!isRemote(G.turn)){
@@ -481,6 +518,8 @@ function step(){
       const m=moves.sort((a,b)=>pips(b.t)-pips(a.t))[0];
       if(m)play(m.t,m.end);else draw(Math.floor(Math.random()*G.bone.length));
     },900);
+  }else if(G.deadline&&NET){
+    timer=setTimeout(timeUp,Math.max(0,G.deadline-Date.now()));
   }
   G.flash='';
 }
@@ -649,6 +688,7 @@ function dropEnd(x,y,opts){
   const dist=m=>endPoints.length?Math.hypot(x-endPoints[m.end].x,y-endPoints[m.end].y):0;
   return [...opts].sort((a,b)=>dist(a)-dist(b))[0].end;
 }
+let dragAbort=null;
 function dragStart(ev,t,el){
   const opts=myMoves().filter(m=>m.t===t);
   if(!opts.length||ev.button>0)return;
@@ -670,6 +710,7 @@ function dragStart(ev,t,el){
     marks.forEach(mark=>mark.classList.toggle('hot',mark.end===end));
   };
   const stop=e=>{
+    dragAbort=null;
     el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',stop);el.removeEventListener('pointercancel',stop);
     marks.forEach(mark=>mark.remove());el.classList.remove('drag');
     if(ghost){
@@ -684,12 +725,14 @@ function dragStart(ev,t,el){
     }
   };
   el.addEventListener('pointermove',move);el.addEventListener('pointerup',stop);el.addEventListener('pointercancel',stop);
+  dragAbort=()=>stop({type:'pointercancel'});
 }
 function playRandom(t){
   const opts=myMoves().filter(m=>m.t===t);
   if(opts.length)play(t,opts[Math.floor(Math.random()*opts.length)].end);
 }
 function render(){
+  if(dragAbort)dragAbort();
   $('score').textContent=scoreText();
   const o=$('others');o.textContent='';
   for(let s=1;s<G.n;s++){
@@ -716,6 +759,7 @@ function render(){
     const pile=add(a,'div');pile.id='bone';
     G.bone.forEach((_,i)=>{const b=back('button');b.type='button';b.setAttribute('aria-label',L('ورقة مقلوبة','Face-down tile'));b.onclick=()=>draw(i);pile.append(b)});
   }else if(canDraw())add(a,'span',L('ورق برة: ','Boneyard: ')+G.bone.length);
+  showClock();
   drawBoard(); // بعد ما مساحة التربيزة تثبت
 }
 function toggle(box,title,get,set){
@@ -1903,6 +1947,7 @@ function netCreateScreen(){
   row(L('نوع اللعب','Game type'),Object.keys(TYPES).map(k=>[k,TYPES[k][lang][0]]),kind,v=>kind=v);
   if(kind!=='egypt')row(L('عدد اللاعبين','Players'),[['2',L('1 ضد 1','1 vs 1')],['3',L('3 (7 ورقات)','3 (7 tiles)')],['9',L('3 (9 ورقات)','3 (9 tiles)')],['4','4'],['22',L('2 ضد 2','2 vs 2')]],netPlayers,v=>netPlayers=v);
   row(L('الماتش لحد','Match to'),[51,101,151].map(v=>[v,String(v)]),target,v=>target=v);
+  add(box,'div',L('⏱ كل دور 20 ثانية، ولو خلصت بتنزل ورقة عشوائي','⏱ 20 seconds per turn, then a random tile is played'));
   button(box,L('اعمل الأوضة','Create'),netCreate);
   button(box,L('رجوع','Back'),netMenu);
 }
@@ -2005,8 +2050,8 @@ function viewFor(r){
     turn:rot(G.turn),opening:G.opening&&G.turn===r?G.opening:null,last:G.last,
     score:[...Array(n).keys()].map(t=>G.teams?(t<2?G.score[(t+r)%2]||0:0):G.score[(t+r)%n]),
     done:G.done,end:G.done?{...G.end,w:G.end.w<0?-1:rot(G.end.w)}:null,
-    round:G.round,moves:G.moves,
-    ev:G.ev?{id:G.ev.id,pass:G.ev.pass===null?null:rot(G.ev.pass),fl:G.ev.fl&&{seat:rot(G.ev.fl.seat),p:G.ev.fl.p}}:null
+    round:G.round,moves:G.moves,left:G.deadline?Math.max(0,G.deadline-Date.now()):0,
+    ev:G.ev?{id:G.ev.id,pass:G.ev.pass===null?null:rot(G.ev.pass),late:G.ev.late==null?null:rot(G.ev.late),fl:G.ev.fl&&{seat:rot(G.ev.fl.seat),p:G.ev.fl.p}}:null
   };
 }
 function netPublish(){
@@ -2072,6 +2117,7 @@ function guestApply(){
   G={...v,stake:0,flash:'',next:0,fresh:false,bone:Array.from({length:v.bone},()=>[0,0]),spin:v.spin<0?null:chain[v.spin],names:[...Array(v.n).keys()].map(s=>nameOf(s,v.teams))};
   G.opening=v.opening&&G.hands[0].find(t=>t[0]===v.opening[0]&&t[1]===v.opening[1])||null;
   if(!prev){showTable();$('toast').hidden=true}
+  G.deadline=!fresh&&prev?prev.deadline:v.left?Date.now()+v.left:0;
   if(!fresh){if(prev)G.ev=prev.ev;if(G.done&&prev)G.matchOver=prev.matchOver;render();return}
   NET.busy=false;clearTimeout(netBusyTimer);
   const newRound=prev&&prev.round!==G.round, same=prev&&!newRound;
@@ -2081,6 +2127,7 @@ function guestApply(){
   render();
   if(G.ev&&!G.done&&(!prev||!prev.ev||prev.ev.id!==G.ev.id)){
     const who=s=>s===0?L('أنت','You'):G.names[s], parts=[];
+    if(G.ev.late!=null)parts.push(lateText(G.ev.late));
     if(G.ev.fl)parts.push(who(G.ev.fl.seat)+' +'+G.ev.fl.p);
     if(G.ev.pass!==null){parts.push(who(G.ev.pass)+L(': باص',': Pass'));sound('pass');if(G.ev.pass===0)buzz([60,60,60])}
     toast(parts.join(' • '));
@@ -2090,6 +2137,7 @@ function guestApply(){
     showEnd(G.end.w,G.end.blocked,G.end.pts);
   }
 }
+const lateText=s=>s===0?L('وقتك خلص','Your time is up'):G.names[s]+L(': الوقت خلص',': time is up');
 function netAct(a){
   if(NET.busy)return;
   NET.busy=true;a.seq=Date.now();
