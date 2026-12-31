@@ -162,6 +162,7 @@ body{background:radial-gradient(120% 90% at 50% 40%,#1d6b47 0%,#10482f 55%,#0829
 #wrap{background:repeating-linear-gradient(45deg,#ffffff06 0 2px,transparent 2px 5px),repeating-linear-gradient(-45deg,#00000012 0 2px,transparent 2px 5px),radial-gradient(90% 75% at 50% 42%,#22835a,#0a3322 100%)}
 #others .opp{background:linear-gradient(#0000004d,#00000026);border:1px solid #e3b04b33;border-radius:14px;padding:5px 4px}
 #others .opp.active{border-color:var(--brass);background:linear-gradient(#e3b04b38,#0003)}
+#wait{position:fixed;left:12px;right:12px;top:40%;z-index:4;max-width:420px;margin:0 auto;background:#7a2a20f2;border:2px solid var(--brass);border-radius:16px;padding:14px;text-align:center;font-weight:800;color:#fff}
 .clock{flex:none;min-width:24px;padding:1px 4px;border-radius:12px;background:var(--brass);color:var(--ink);font-size:13px;text-align:center}
 .clock.low{background:#d63a34;color:#fff}
 .who span:last-child{max-width:110px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -354,6 +355,7 @@ body{background:radial-gradient(120% 90% at 50% 40%,#1d6b47 0%,#10482f 55%,#0829
   <div class="cp" id="tp0"></div>
   <div id="tact"></div>
 </div>
+<div id="wait" role="status" hidden></div>
 <div id="emotes" hidden></div>
 <div id="ask" role="alertdialog" hidden></div>
 <canvas id="fx" hidden></canvas>
@@ -474,7 +476,7 @@ const teamName=t=>G.teams?(t===0?L('فريقك','Your team'):L('الخصوم','O
 
 function start(n,teams,nine){
   const paid=Math.min(stake,coins);addCoins(-paid);
-  G={n,teams,late:null,clockKey:null,deadline:0,round:0,moves:0,ev:null,fl:null,end:null,matchOver:false,stake:paid,type:kind,flash:'',target,nine:!!nine,names:[...Array(n).keys()].map(s=>nameOf(s,teams)),score:Array(n).fill(0),next:null};
+  G={n,teams,hold:null,over:null,late:null,clockKey:null,deadline:0,round:0,moves:0,ev:null,fl:null,end:null,matchOver:false,stake:paid,type:kind,flash:'',target,nine:!!nine,names:[...Array(n).keys()].map(s=>nameOf(s,teams)),score:Array(n).fill(0),next:null};
   deal();
 }
 function deal(){
@@ -492,7 +494,7 @@ function deal(){
     G.hands.forEach((h,s)=>h.forEach(t=>{if(!best||rank(t)>rank(best.t))best={t,s}}));
     G.turn=best.s;G.opening=best.t;
   }else G.turn=G.next;
-  G.starter=G.turn;G.round++;G.moves=0;G.end=null;G.ev=null;G.fl=null;G.late=null;G.clockKey=null;G.deadline=0;G.matchOver=false;
+  G.starter=G.turn;G.round++;G.moves=0;G.end=null;G.over=null;G.hold=null;G.ev=null;G.fl=null;G.late=null;G.clockKey=null;G.deadline=0;G.matchOver=false;
   $('over').hidden=true;
   step();
 }
@@ -555,7 +557,9 @@ function tickClock(){
 setInterval(tickClock,250);
 // الوقت خلص: يسحب لحد ما يلاقي ورقة تنفع ويلعبها
 function timeUp(){
-  if(!NET||!G||G.done)return;
+  if(!NET||!G||G.done||G.hold)return;
+  // اللاعب نته فصل: منلعبش مكانه، نستناه
+  if(NET.host&&G.turn>0&&NET.seats[G.turn].away)return startHold(G.turn);
   const moves=movesFor(G.hands[G.turn]);
   G.late={seat:G.turn,key:turnKey()};
   if(moves.length){const m=moves[Math.floor(Math.random()*moves.length)];play(m.t,m.end)}
@@ -566,6 +570,7 @@ function step(){
   clearTimeout(timer);
   const moves=movesFor(G.hands[G.turn]);
   let late=null, forced=false;
+  if(NET&&NET.host&&G.hold){G.deadline=0;render();netPublish();return}
   if(NET&&NET.host){
     const human=G.turn===0||isRemote(G.turn), key=turnKey();
     // لسه نفس الدور اللي وقته خلص (سحب ورقة): يكمل لوحده
@@ -589,7 +594,7 @@ function step(){
     timer=setTimeout(pass,1400);
   }else if(forced){
     timer=setTimeout(timeUp,700);
-  }else if((G.turn===0||isRemote(G.turn))&&G.hands[G.turn].length===1&&moves.length){
+  }else if((G.turn===0||(isRemote(G.turn)&&!NET.seats[G.turn].away))&&G.hands[G.turn].length===1&&moves.length){
     timer=setTimeout(()=>play(moves[0].t,moves[Math.floor(Math.random()*moves.length)].end),700);
   }else if(G.turn!==0&&!isRemote(G.turn)){
     timer=setTimeout(()=>{
@@ -649,6 +654,13 @@ function showEnd(w,blocked,pts){
     if(champ>=0){
       const seats=G.teams?[champ,champ+2]:[champ];
       celebrate(box,seats.map(i=>G.names[i]).join(' & '),seats);
+      if(NET&&NET.cfg.stake&&NET.match){
+        const me=mySeat(), abs=(me+champ)%G.n, winners=NET.seats.filter((p,i)=>p.uid&&!p.out&&sideOf(i)===sideOf(abs)).length;
+        const won=champ===0||(G.teams&&champ===teamOf(0)), share=prize(winners);
+        if(won)collect(share);
+        add(box,'div',won?L('كسبت 🪙 ','You won 🪙 ')+share:L('خسرت 🪙 ','You lost 🪙 ')+NET.cfg.stake);
+      }
+      if(NET){store('resume','');store('hostgame','')}
       if(G.stake){
         const won=champ===teamOf(0), prize=G.stake*(G.teams?2:G.n);
         if(won)addCoins(prize);
@@ -874,7 +886,7 @@ function render(){
     add(who,'span',G.names[s]+': '+G.hands[s].length).className=G.turn===s?'turn':'';
     const row=add(box,'div');row.className='backs';G.hands[s].forEach(()=>row.append(back()));
   }
-  const mine=!G.done&&G.turn===0, moves=myMoves();
+  const mine=!G.done&&G.turn===0, moves=mine?movesFor(G.hands[0]):[];
   const me=$('me');me.textContent='';me.className=mine?'active':'';
   const who=add(me,'div');who.className='who';who.append(avatar(profiles[0]));add(who,'span',G.names[0]).className=mine?'turn':'';
   const h=$('hand');h.textContent='';h.className=G.hands[0].length>12?'many':'';
@@ -935,7 +947,8 @@ function pause(){
   button(box,L('كمّل اللعب','Resume'),resume);
   if(NET)voiceBar(box);
   button(box,L('الإعدادات','Settings'),()=>settings(pause));
-  button(box,G.stake?L('خروج (هتخسر 🪙 ','Quit (you lose 🪙 ')+G.stake+')':L('خروج','Quit'),menu);
+  if(NET)button(box,L('خروج','Quit'),()=>ask('quit',L('لو خرجت، معاك 60 ثانية ترجع وإلا هتتحسب خسارة','If you leave you have 60 seconds to come back, or you lose'),menu));
+  else button(box,G.stake?L('خروج (هتخسر 🪙 ','Quit (you lose 🪙 ')+G.stake+')':L('خروج','Quit'),menu);
   $('over').hidden=false;
 }
 $('menuBtn').onclick=pause;
@@ -2008,14 +2021,15 @@ function fbNet(){
     on:(p,cb,err)=>d.onValue(d.ref(db,p),s=>cb(s.val()),e=>(err||netError)(e)),
     gone:(p,v)=>d.onDisconnect(d.ref(db,p)).set(v),
     cancel:p=>d.onDisconnect(d.ref(db,p)).cancel(),
-    connected:cb=>d.onValue(d.ref(db,'.info/connected'),s=>{if(s.val())cb()})
+    connected:cb=>d.onValue(d.ref(db,'.info/connected'),s=>{if(s.val())cb()}),
+    status:cb=>d.onValue(d.ref(db,'.info/connected'),s=>cb(!!s.val()))
   };
 }
 let NET=null, net=null, netUid='', netBusyTimer=0, wake=null;
 const within=(p,ms=15000)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),ms))]);
 const cleanProfile=p=>({name:String(p&&p.name||'').slice(0,14),icon:AVATARS.includes(p&&p.icon)?p.icon:'😎',photo:p&&typeof p.photo==='string'&&p.photo.startsWith('data:image/')&&p.photo.length<100000?p.photo:''});
 const room=p=>'rooms/'+NET.code+(p?'/'+p:'');
-const isRemote=s=>!!(NET&&NET.host&&NET.seats&&NET.seats[s]&&NET.seats[s].uid&&!NET.seats[s].away&&s>0);
+const isRemote=s=>!!(NET&&NET.host&&NET.seats&&NET.seats[s]&&NET.seats[s].uid&&!NET.seats[s].out&&s>0);
 async function keepAwake(){try{if(NET&&navigator.wakeLock&&document.visibilityState==='visible')wake=await navigator.wakeLock.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',keepAwake);
 
@@ -2038,14 +2052,16 @@ function netStop(text){
 }
 function netLeave(){
   if(!NET)return;
+  // ماتش شغال: الأوضة تفضل مستنية الرجوع
+  const live=running(NET);if(live)saveGame();else if(NET.seats){store('resume','');store('hostgame','')}
   socialStop();unpublish(NET);
-  const n=NET;NET=null;clearTimeout(netBusyTimer);
+  const n=NET;NET=null;clearTimeout(netBusyTimer);clearInterval(n.tick);$('wait').hidden=true;
   n.subs.forEach(u=>u());
   const base='rooms/'+n.code;
   if(n.code&&n.joined){
     const p=n.host?base+'/meta/online':base+'/players/'+netUid;
     Promise.resolve(net.cancel(p)).catch(()=>{});
-    Promise.resolve(net.set(n.host?base:p,null)).catch(()=>{});
+    Promise.resolve(net.set(n.host&&!live?base:p,n.host&&live?false:null)).catch(()=>{});
   }
   if(n.saved)profiles=n.saved;
   if(wake){wake.release().catch(()=>{});wake=null}
@@ -2066,6 +2082,7 @@ function netMenu(msg){
   netLeave();
   const box=netScreen(L('العب أونلاين','Play online'));
   if(msg&&typeof msg==='string')add(box,'div',msg).setAttribute('role','alert');
+  if(resumeInfo())button(box,L('🔁 ارجع للماتش','🔁 Back to the match'),resumeMatch);
   button(box,L('🎲 العب مع ناس (عشوائي)','🎲 Quick play'),quickScreen);
   button(box,L('👥 أصحابي','👥 My friends'),friendsScreen);
   button(box,L('اعمل أوضة','Create a room'),netCreateScreen);
@@ -2086,6 +2103,7 @@ function netCreateScreen(){
   row(L('نوع اللعب','Game type'),Object.keys(TYPES).map(k=>[k,TYPES[k][lang][0]]),kind,v=>kind=v);
   if(kind!=='egypt')row(L('عدد اللاعبين','Players'),[['2',L('1 ضد 1','1 vs 1')],['3',L('3 (7 ورقات)','3 (7 tiles)')],['9',L('3 (9 ورقات)','3 (9 tiles)')],['4','4'],['22',L('2 ضد 2','2 vs 2')]],netPlayers,v=>netPlayers=v);
   row(L('الماتش لحد','Match to'),[51,101,151].map(v=>[v,String(v)]),target,v=>target=v);
+  stakeRow(box,netCreateScreen);
   add(box,'div',L('⏱ كل دور 20 ثانية، ولو خلصت بتنزل ورقة عشوائي','⏱ 20 seconds per turn, then a random tile is played'));
   button(box,L('اعمل الأوضة','Create'),netCreate);
   button(box,L('رجوع','Back'),netMenu);
@@ -2093,7 +2111,7 @@ function netCreateScreen(){
 async function netCreate(opt){
   const pub=opt&&typeof opt.pub==='string'?opt.pub:null;
   const p=kind==='egypt'?'22':netPlayers;
-  const cfg={type:kind,target,n:p==='2'?2:p==='3'||p==='9'?3:4,teams:p==='22',nine:p==='9',pub:!!pub};
+  const cfg={type:kind,target,n:p==='2'?2:p==='3'||p==='9'?3:4,teams:p==='22',nine:p==='9',pub:!!pub,stake:Math.min(netStake,coins)};
   if(!await netConnect())return;
   const me=NET;
   try{
@@ -2161,24 +2179,20 @@ function hostStart(withBots){
   if(cfg.pub)NET.seats.forEach(p=>p.photo='');
   NET.saved=profiles;
   profiles=[0,1,2,3].map(s=>{const p=NET.seats[s];return !p||!s?NET.saved[s]:{...p,name:p.name||(p.uid?L('لاعب ','Player ')+(s+1):'')}});
+  NET.match={mid:netUid.slice(0,6)+Date.now().toString(36),humans:uids.length+1};NET.seen={};
+  net.set(room('meta/match'),JSON.stringify(NET.match));
   net.set(room('meta/seats'),JSON.stringify(NET.seats));
   net.set(room('meta/status'),'playing');
-  const me=NET, last={};
-  me.subs.push(net.on(room('actions'),v=>{
-    if(NET!==me||!v)return;
-    for(const u in v){
-      let a;try{a=JSON.parse(v[u])}catch(e){continue}
-      if(a.seq<=(last[u]||0))continue;
-      last[u]=a.seq;hostAction(u,a);
-    }
-  }));
+  payStake();
   kind=cfg.type;target=cfg.target;stake=0;
   showTable();start(cfg.n,cfg.teams,cfg.nine);
+  hostListen();
 }
 function showTable(){$('ludo').hidden=true;$('chess').hidden=true;$('tawla').hidden=true;$('app').hidden=false;$('over').hidden=true}
 function hostAction(uid,a){
   const s=NET.seats.findIndex(x=>x.uid===uid);
-  if(s<1||!G||G.done||G.turn!==s||NET.seats[s].away)return;
+  if(s<1||!G||G.done||G.hold||G.turn!==s||NET.seats[s].out)return;
+  NET.seen[uid]&&(NET.seen[uid]=Date.now());
   const moves=movesFor(G.hands[s]);
   if(Array.isArray(a.tile)){
     const m=moves.find(m=>m.t[0]===a.tile[0]&&m.t[1]===a.tile[1]&&m.end===a.end);
@@ -2186,17 +2200,180 @@ function hostAction(uid,a){
   }else if(!moves.length&&canDraw()&&Number.isInteger(a.draw)&&a.draw>=0&&a.draw<G.bone.length)draw(a.draw);
 }
 function netPresence(){
-  let changed=false;
+  if(!NET||!NET.host||!NET.seats||!G)return;
+  let changed=false;const now=Date.now();
   NET.seats.forEach((p,s)=>{
-    if(!s||!p.uid)return;
-    const away=!NET.players[p.uid];
+    if(!s||!p.uid||p.out)return;
+    const away=!NET.players[p.uid]||(!!NET.seen[p.uid]&&now-NET.seen[p.uid]>BEAT_LOST);
     if(away===!!p.away)return;
     p.away=away;changed=true;
-    toast(G.names[s]+(away?L(' فصل، الكمبيوتر بيلعب مكانه',' disconnected, the computer plays'):L(' رجع',' is back')));
+    if(!away)toast(G.names[s]+L(' رجع',' is back'));
   });
   if(!changed)return;
   net.set(room('meta/seats'),JSON.stringify(NET.seats));
-  if(G&&!G.done)step();else netPublish();
+  if(G.hold&&!NET.seats[G.hold.seat].away){G.hold=null;G.clockKey=null}
+  if(!G.done)step();else netPublish();
+}
+/* ===== فصل النت والانسحاب ===== */
+const HOLD_MS=60000, BEAT_MS=4000, BEAT_LOST=12000, HOST_GONE=70000;
+const mySeat=()=>NET.seats.findIndex(p=>p.uid===netUid);
+const running=n=>!!(n&&n.seats&&G&&!G.matchOver&&!n.claimed);
+const sideOf=a=>G.teams?a%2:a;
+function startHold(s){
+  G.hold={seat:s,until:Date.now()+HOLD_MS};G.clockKey=null;G.late=null;
+  sound('pass');step();
+}
+// s: رقم اللي مرجعش (من ناحية صاحب الأوضة)
+function forfeit(s){
+  if(!NET||!G||G.matchOver)return;
+  const rest=NET.seats.map((p,i)=>i).filter(i=>i!==s&&NET.seats[i].uid&&!NET.seats[i].out);
+  G.hold=null;
+  if(!G.teams&&s>0&&rest.length>=2){
+    // كل واحد لنفسه ولسه فيه اتنين أو أكتر: الكمبيوتر يكمل مكان اللي انسحب
+    NET.seats[s].out=true;G.clockKey=null;
+    toast(G.names[s]+L(' انسحب، الكمبيوتر بيكمل مكانه',' left, the computer takes over'));
+    net.set(room('meta/seats'),JSON.stringify(NET.seats));
+    if(G.done)netPublish();else step();
+    return;
+  }
+  NET.seats[s].out=true;
+  net.set(room('meta/seats'),JSON.stringify(NET.seats));
+  endByForfeit(s,G.teams?rest.filter(i=>i%2!==s%2):rest);
+  netPublish();saveGame();
+}
+function endByForfeit(loser,winners){
+  clearTimeout(timer);dragEnd();
+  Object.assign(G,{done:true,matchOver:true,hold:null,deadline:0,end:null,over:{loser,winners}});
+  render();showForfeit();
+}
+/* ----- الرهان ----- */
+function payStake(){
+  const st=NET.cfg.stake, m=NET.match;
+  if(!st||!m||load('paid')===m.mid)return;
+  addCoins(-Math.min(st,coins));store('paid',m.mid);
+}
+function collect(n){
+  if(!NET.match||load('got')===NET.match.mid)return;
+  addCoins(n);store('got',NET.match.mid);
+}
+// نصيب كل كسبان من الرهان
+function prize(winners,refunded=0){
+  return winners?Math.floor(NET.cfg.stake*(NET.match.humans-refunded)/winners):0;
+}
+function showForfeit(){
+  clearTimeout(timer);$('emotes').hidden=true;
+  const {loser,winners}=G.over, won=winners.includes(0), box=$('box');box.textContent='';
+  const partner=G.teams&&loser!==0&&teamOf(loser)===teamOf(0);
+  add(box,'h2',loser===0?L('الوقت عدى ومرجعتش: خسرت الماتش','You did not come back: you lost'):G.names[loser]+L(' مرجعش',' did not come back'));
+  const big=add(box,'div',won?L('🏆 أنت الكسبان','🏆 You win'):L('الماتش خلص','Match over'));big.className='turn';
+  if(NET&&NET.cfg.stake&&NET.match){
+    const refunded=G.teams&&NET.match.humans>2&&winners.length?1:0, share=prize(winners.length,refunded);
+    if(won){collect(share);add(box,'div',L('كسبت 🪙 ','You won 🪙 ')+share)}
+    else if(partner){collect(NET.cfg.stake);add(box,'div',L('رهانك رجعلك 🪙 ','Your coins are back 🪙 ')+NET.cfg.stake)}
+    else add(box,'div',L('خسرت 🪙 ','You lost 🪙 ')+NET.cfg.stake);
+  }
+  if(NET&&NET.cfg.pub)button(box,L('🎲 ماتش جديد مع ناس','🎲 New match'),quickPlay);
+  button(box,L('القائمة','Menu'),menu);
+  $('wait').hidden=true;$('over').hidden=false;store('resume','');store('hostgame','');
+  if(won){sound('win');fireworks(1500)}
+}
+// شريط الانتظار
+function waitBanner(){
+  const w=$('wait');let name='', until=0, seat=-1;
+  if(running(NET)){
+    if(G.hold){seat=NET.host?G.hold.seat:G.hold.rel;until=G.hold.until;name=G.names[seat]}
+    else if(!NET.host&&NET.hostGone){until=NET.hostGone+HOLD_MS;const s=(G.n-mySeat())%G.n;name=G.names[s]}
+  }
+  w.hidden=!until;
+  if(until)w.textContent='⚠️ '+L('النت عند '+name+' ضعيف. مستنيينه يرجع: ',name+' has a weak connection. Waiting: ')+Math.max(0,Math.ceil((until-Date.now())/1000))+L(' ثانية',' s');
+}
+function saveGame(){
+  if(!running(NET)){return}
+  store('resume',JSON.stringify({role:NET.host?'host':'guest',code:NET.code,at:Date.now()}));
+  if(NET.host)store('hostgame',JSON.stringify({code:NET.code,uid:netUid,at:Date.now(),cfg:NET.cfg,match:NET.match,seats:NET.seats,
+    G:{...G,spin:G.spin?G.chain.indexOf(G.spin):-1,opening:G.opening||null}}));
+}
+function startTick(){
+  const n=NET;n.last=Date.now();n.beatAt=0;
+  if(net.status)n.subs.push(net.status(up=>{if(NET!==n)return;n.offAt=up?n.offAt:(n.offAt||Date.now());n.up=up;if(up&&!n.host)n.offAt=0}));
+  n.tick=setInterval(()=>{
+    if(NET!==n)return clearInterval(n.tick);
+    const now=Date.now(), gap=now-n.last;n.last=now;
+    const asleep=gap>8000;
+    if(now-n.beatAt>=BEAT_MS){
+      n.beatAt=now;
+      if(n.host)quiet(net.set(room('meta/beat'),now));
+      else if(social&&!social.blocked)quiet(net.set(social.base+'/msg/'+netUid+'/beat',String(now)));
+    }
+    if(!running(n)){$('wait').hidden=true;return}
+    if(n.host){
+      // أنا اللي غبت أكتر من المهلة
+      if(gap>HOST_GONE||(n.offAt&&now-n.offAt>HOST_GONE))return forfeit(0);
+      if(n.up!==false)n.offAt=0;
+      if(asleep)for(const u in n.seen)n.seen[u]=now;
+      netPresence();
+      if(G.hold&&now>=G.hold.until&&n.up!==false)forfeit(G.hold.seat);
+    }else{
+      // لو أنا اللي نايم أو فاصل، محسبش على صاحب الأوضة
+      if(asleep||n.up===false){n.hostSeen=now;n.hostGone=0}
+      else{
+        const gone=n.online===false||now-n.hostSeen>BEAT_LOST;
+        if(!gone)n.hostGone=0;
+        else if(!n.hostGone){n.hostGone=now;sound('pass');G.deadline=0;document.querySelectorAll('.clock').forEach(c=>c.remove())}
+        else if(now-n.hostGone>=HOLD_MS)return claimWin();
+      }
+    }
+    waitBanner();saveGame();
+  },1000);
+}
+// صاحب الأوضة مرجعش: الضيوف هم الكسبانين
+function claimWin(){
+  const me=mySeat(), n=G.n, rel=a=>(a-me+n)%n;
+  const winners=NET.seats.map((p,i)=>i).filter(i=>i>0&&NET.seats[i].uid&&!NET.seats[i].out&&(!G.teams||i%2!==0));
+  endByForfeit(rel(0),winners.map(rel));NET.claimed=true;
+}
+/* ----- الرجوع للماتش ----- */
+function resumeInfo(){
+  try{const r=JSON.parse(load('resume')||'');return r&&Date.now()-r.at<(r.role==='host'?HOLD_MS-2000:HOST_GONE)?r:null}catch(e){return null}
+}
+function resumeMatch(){
+  const r=resumeInfo();if(!r)return netMenu(L('الوقت عدى','Time is up'));
+  r.role==='host'?hostResume():netJoin(r.code);
+}
+async function hostResume(){
+  let d;try{d=JSON.parse(load('hostgame'))}catch(e){return netMenu()}
+  if(!await netConnect())return;
+  const me=NET;
+  try{
+    const meta=await within(net.get('rooms/'+d.code+'/meta'));
+    const players=await within(net.get('rooms/'+d.code+'/players'))||{};
+    if(NET!==me)return;
+    if(!meta||meta.host!==netUid||d.uid!==netUid||Date.now()-d.at>=HOLD_MS)return netMenu(L('الوقت عدى، الماتش اتحسب للطرف التاني','Too late, the match went to the other side'));
+    Object.assign(me,{code:d.code,host:true,joined:true,cfg:d.cfg,match:d.match,seats:d.seats,players,seen:{},seq:Date.now(),ev:(d.G.ev&&d.G.ev.id)||0});
+    me.saved=profiles;
+    profiles=[0,1,2,3].map(s=>{const p=me.seats[s];return !p||!s?me.saved[s]:{...p,name:p.name||(p.uid?L('لاعب ','Player ')+(s+1):'')}});
+    const g=d.G;g.spin=g.spin<0?null:g.chain[g.spin];
+    g.opening=g.opening&&g.hands[g.turn].find(t=>t[0]===g.opening[0]&&t[1]===g.opening[1])||null;
+    Object.assign(g,{hold:null,clockKey:null,deadline:0,late:null});
+    socialStart();hostListen(true);keepAwake();
+    showTable();G=g;kind=g.type;target=g.target;dragEnd();handOrder=[];
+    if(G.done){render();netPublish();if(G.end)showEnd(G.end.w,G.end.blocked,G.end.pts)}else step();
+  }catch(e){if(NET===me)netError(e)}
+}
+function hostListen(rejoin){
+  const me=NET, last={};let first=!!rejoin;
+  me.subs.push(net.connected(()=>{net.gone(room('meta/online'),false);net.set(room('meta/online'),true)}));
+  if(rejoin)me.subs.push(net.on(room('players'),v=>{if(NET!==me)return;me.players=v||{};netPresence()}));
+  me.subs.push(net.on(room('actions'),v=>{
+    if(NET!==me)return;
+    const skip=first;first=false;
+    for(const u in v||{}){
+      let a;try{a=JSON.parse(v[u])}catch(e){continue}
+      if(a.seq<=(last[u]||0))continue;
+      last[u]=a.seq;if(!skip)hostAction(u,a);
+    }
+  }));
+  startTick();
 }
 /* اللي بيتبعت لكل لاعب: اللعبة من ناحيته، وورق غيره مقلوب */
 function viewFor(r){
@@ -2207,7 +2384,9 @@ function viewFor(r){
     bone:G.bone.length,chain:G.chain,spin:G.spin?G.chain.indexOf(G.spin):-1,arms:G.arms,
     turn:rot(G.turn),opening:G.opening&&G.turn===r?G.opening:null,last:G.last,
     score:[...Array(n).keys()].map(t=>G.teams?(t<2?G.score[(t+r)%2]||0:0):G.score[(t+r)%n]),
-    done:G.done,end:G.done?{...G.end,w:G.end.w<0?-1:rot(G.end.w)}:null,
+    done:G.done,hold:G.hold?{seat:rot(G.hold.seat),left:Math.max(0,G.hold.until-Date.now())}:null,
+    over:G.over?{loser:rot(G.over.loser),winners:G.over.winners.map(rot)}:null,
+    end:G.done&&G.end?{...G.end,w:G.end.w<0?-1:rot(G.end.w)}:null,
     round:G.round,moves:G.moves,left:G.deadline?Math.max(0,G.deadline-Date.now()):0,
     ev:G.ev?{id:G.ev.id,pass:G.ev.pass===null?null:rot(G.ev.pass),late:G.ev.late==null?null:rot(G.ev.late),fl:G.ev.fl&&{seat:rot(G.ev.fl.seat),p:G.ev.fl.p}}:null
   };
@@ -2233,6 +2412,8 @@ async function netJoin(value,silent){
     const cfg=JSON.parse(meta.cfg), seats=meta.seats?JSON.parse(meta.seats):null;
     const players=await within(net.get('rooms/'+code+'/players'))||{};
     if(NET!==me)return;
+    if(seats&&seats.some(p=>p.uid===netUid&&p.out))return no(L('الوقت عدى واتحسبت منسحب من الماتش ده','Time ran out: you forfeited that match'));
+    if(meta.status==='lobby'&&cfg.stake>coins)return no(L('معندكش عملات كفاية للرهان ده','Not enough coins for this bet'));
     if(meta.status==='playing'&&!(seats&&seats.some(p=>p.uid===netUid)))return no(L('اللعب بدأ خلاص','That game already started'));
     if(meta.status==='lobby'&&!players[netUid]&&Object.keys(players).length>=cfg.n-1)return no(L('الأوضة كاملة','The room is full'));
     me.code=code;me.cfg=cfg;
@@ -2248,21 +2429,28 @@ async function netJoin(value,silent){
   }catch(e){if(NET===me){if(silent)return false;netError(e)}}
 }
 function guestMeta(m){
-  if(!NET||NET.host)return;
+  if(!NET||NET.host||NET.claimed)return;
   if(!m){
     if(G&&G.done&&G.matchOver)return;
+    if(running(NET)){NET.online=false;return}
     if(NET.cfg.pub&&!NET.seats)return quickPlay();
     return netStop(L('صاحب الأوضة قفلها','The host closed the room'));
   }
-  if(m.online===false&&NET.online!==false)toast(L('صاحب الأوضة فصل، مستنيينه...','The host disconnected. Waiting...'));
+  if(m.beat!==NET.beatSeen){NET.beatSeen=m.beat;NET.hostSeen=Date.now()}
   NET.online=m.online;
+  if(m.match)NET.match=JSON.parse(m.match);
+  // النبض لوحده ميعيدش رسم الشاشة
+  const sig=[m.status,m.online,m.seats,m.match].join('|');
+  if(sig===NET.metaSig)return;
+  NET.metaSig=sig;
   if(m.seats){
     NET.seats=JSON.parse(m.seats);
     if(!NET.seats.some(p=>p.uid===netUid))return NET.cfg.pub?quickPlay():netStop(L('اللعب بدأ من غيرك','The game started without you'));
+    if(!NET.tick)startTick();
     guestApply();if(social)callRequests();return;
   }
   const box=netScreen(L('دخلت الأوضة','You are in'));if(!NET.cfg.pub)codeHeader(box);
-  add(box,'div',TYPES[NET.cfg.type][lang][0]+' • '+NET.cfg.target);
+  add(box,'div',TYPES[NET.cfg.type][lang][0]+' • '+NET.cfg.target+(NET.cfg.stake?' • 🪙 '+NET.cfg.stake:''));
   add(box,'div',L('مستنيين صاحب الأوضة يبدأ','Waiting for the host to start'));
   voiceBar(box);
   button(box,L('خروج','Leave'),menu);
@@ -2284,14 +2472,17 @@ function guestApply(){
   G.opening=v.opening&&G.hands[0].find(t=>t[0]===v.opening[0]&&t[1]===v.opening[1])||null;
   if(!prev){showTable();$('toast').hidden=true}
   G.deadline=!fresh&&prev?prev.deadline:v.left?Date.now()+v.left:0;
-  if(!fresh){if(prev)G.ev=prev.ev;if(G.done&&prev)G.matchOver=prev.matchOver;render();return}
+  G.hold=!v.hold?null:!fresh&&prev&&prev.hold?prev.hold:{rel:v.hold.seat,until:Date.now()+v.hold.left};
+  if(!prev){payStake();NET.hostSeen=Date.now()}
+  if(!fresh){if(prev){G.ev=prev.ev;if(G.done)G.matchOver=prev.matchOver}render();waitBanner();return}
   NET.busy=false;clearTimeout(netBusyTimer);
   const newRound=prev&&prev.round!==G.round, same=prev&&!newRound;
   if(newRound||!prev){dragEnd();handOrder=[]}
   if(newRound){clearTimeout(timer);$('over').hidden=true}
   if(same&&G.moves>prev.moves){G.fresh=true;sound('play');buzz(25)}
   else if(same&&G.bone.length<prev.bone.length)sound('draw');
-  render();
+  if(G.over){G.matchOver=true;render();if(!prev||!prev.over)showForfeit();return}
+  render();waitBanner();
   if(G.ev&&!G.done&&(!prev||!prev.ev||prev.ev.id!==G.ev.id)){
     const who=s=>s===0?L('أنت','You'):G.names[s], parts=[];
     if(G.ev.late!=null)parts.push(lateText(G.ev.late));
@@ -2313,7 +2504,13 @@ function netAct(a){
   netBusyTimer=setTimeout(()=>{if(NET){NET.busy=false;if(G&&!G.done)render()}},5000);
 }
 /* ===== اللعب العشوائي ===== */
-let quickType='draw', quickPlayers='2';
+let quickType='draw', quickPlayers='2', netStake=0;
+function stakeRow(box,redraw){
+  if(netStake>coins)netStake=0;
+  add(box,'div',L('الرهان (معاك 🪙 ','Bet (you have 🪙 ')+coins+')').className='turn';
+  const p=add(box,'div');p.className='pick';
+  [0,50,100,250].forEach(v=>{const b=add(p,'button',v?String(v):L('ببلاش','Free'));b.type='button';b.disabled=v>coins;b.setAttribute('aria-pressed',v===netStake);b.onclick=()=>{netStake=v;redraw()}});
+}
 function quickScreen(){
   netLeave();
   const box=netScreen(L('العب مع ناس','Play with others'));
@@ -2324,11 +2521,12 @@ function quickScreen(){
   };
   row(L('نوع اللعب','Game type'),['draw','block','fives'].map(k=>[k,TYPES[k][lang][0]]),quickType,v=>quickType=v);
   row(L('عدد اللاعبين','Players'),[['2',L('1 ضد 1','1 vs 1')],['4',L('4 كل واحد لنفسه','4 players')],['22',L('2 ضد 2','2 vs 2')]],quickPlayers,v=>quickPlayers=v);
+  stakeRow(box,quickScreen);
   add(box,'div',L('هتلعب مع ناس متعرفهمش: متقولش رقمك أو عنوانك. المكالمة والصداقة بموافقتك، وتقدر تحظر أي حد من 👥','You will play with strangers: do not share your number or address. Calls and friendship need your consent, and you can block anyone from 👥')).className='warn';
   button(box,L('🎲 دوّر على لاعبين','🎲 Find players'),quickPlay);
   button(box,L('رجوع','Back'),netMenu);
 }
-const roomKey=()=>quickType+'-'+quickPlayers;
+const roomKey=()=>quickType+'-'+quickPlayers+(netStake?'-'+netStake:'');
 const openRooms=async()=>Object.entries(await within(net.get('lobby/'+roomKey()))||{})
   .filter(([c,r])=>r&&r.host!==netUid&&!isBlocked(r.host)&&Date.now()-r.t<180000).sort((a,b)=>a[1].t-b[1].t);
 async function quickPlay(){
@@ -2442,11 +2640,13 @@ const parse=v=>{try{return JSON.parse(v)}catch(e){return null}};
 const quiet=p=>Promise.resolve(p).catch(()=>{});
 function socialStart(){
   if(!NET||social)return;
-  const s=social={code:NET.code,base:'rooms/'+NET.code+'/social',subs:[],roster:{},seen:null,msgs:null,asked:new Set(),answered:new Set()};
+  const s=social={code:NET.code,base:'rooms/'+NET.code+'/social',subs:[],roster:{},seen:null,msgs:null,beats:{},asked:new Set(),answered:new Set()};
   s.subs.push(net.on(s.base+'/msg',v=>{
     if(social!==s)return;
     const first=!s.msgs;s.msgs=s.msgs||{};
     for(const u in v||{}){
+      const beat=v[u]&&v[u].beat;
+      if(NET&&NET.host&&NET.seen&&beat&&s.beats[u]!==beat){s.beats[u]=beat;NET.seen[u]=Date.now()}
       const m=parse(v[u][netUid]);if(!m||s.msgs[u]===m.id)continue;
       s.msgs[u]=m.id;
       if(!first&&u!==netUid)onMsg(u,m);
